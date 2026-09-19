@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: sans-serif; padding: 16px; font-size: 12px; margin: 0; background-color: #f5f5f5; }
+    h3 { margin-top: 0; margin-bottom: 8px; font-size: 14px; }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    #status { font-weight: bold; }
+    .connected { color: #10a37f; }
+    .disconnected { color: #e53e3e; }
+    button { padding: 4px 8px; font-size: 11px; cursor: pointer; border: 1px solid #ccc; background: white; border-radius: 4px; }
+    button:hover { background: #eee; }
+    .box { background: white; padding: 10px; border-radius: 6px; border: 1px solid #ddd; margin-bottom: 10px; }
+    .label { font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold; margin-bottom: 4px; }
+    #last-tool { font-family: monospace; color: #333; word-break: break-all; }
+    #last-error { color: #e53e3e; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h3>Local MCP Bridge</h3>
+    <button onclick="connect()">Reconnect</button>
+  </div>
+  
+  <div class="box">
+    <div class="label">Status</div>
+    <div id="status" class="disconnected">Disconnected</div>
+    <div style="font-size: 10px; color: #888; margin-top: 2px;">Target: ws://localhost:3030</div>
+  </div>
+
+  <div class="box">
+    <div class="label">Last Tool Called</div>
+    <div id="last-tool">None</div>
+  </div>
+
+  <div class="box" id="error-box" style="display: none; border-color: #fc8181;">
+    <div class="label" style="color: #e53e3e;">Last Error</div>
+    <div id="last-error"></div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const lastToolEl = document.getElementById('last-tool');
+    const lastErrorEl = document.getElementById('last-error');
+    const errorBox = document.getElementById('error-box');
+    let ws = null;
+
+    function setStatus(text, className) {
+      statusEl.innerText = text;
+      statusEl.className = className;
+    }
+
+    function connect() {
+      if (ws) {
+        ws.close();
+      }
+      
+      setStatus('Connecting...', 'disconnected');
+      errorBox.style.display = 'none';
+      
+      try {
+        ws = new WebSocket('ws://localhost:3030');
+      } catch (e) {
+        showError('WebSocket construction failed: ' + e.message);
+        return;
+      }
+      
+      ws.onopen = () => {
+        setStatus('Connected', 'connected');
+        lastToolEl.innerText = 'Waiting for requests...';
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          lastToolEl.innerText = data.toolName;
+          errorBox.style.display = 'none';
+          parent.postMessage({ pluginMessage: { type: 'execute_mcp_tool', data } }, '*');
+        } catch (e) {
+          showError('Parse error: ' + e.message);
+        }
+      };
+
+      ws.onclose = () => {
+        setStatus('Disconnected', 'disconnected');
+      };
+      
+      ws.onerror = (err) => {
+        showError('WebSocket connection error.');
+      };
+    }
+
+    function showError(msg) {
+      errorBox.style.display = 'block';
+      lastErrorEl.innerText = msg;
+    }
+
+    window.onmessage = (event) => {
+      const msg = event.data.pluginMessage;
+      if (msg && msg.type === 'mcp_tool_result') {
+        if (msg.payload && msg.payload.error) {
+          showError(msg.payload.error);
+        }
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(msg.payload));
+        }
+      }
+    };
+
+    connect();
+  </script>
+</body>
+</html>

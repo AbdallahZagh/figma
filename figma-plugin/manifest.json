@@ -1,0 +1,15 @@
+{
+  "name": "Local MCP Bridge",
+  "id": "1234567890",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": [
+      "ws://localhost:3030"
+    ],
+    "reasoning": "Needs to connect to a local MCP server for AI agent integration."
+  }
+}
