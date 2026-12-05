@@ -1,0 +1,7 @@
+node_modules/
+archive-dumps/
+assets/
+exports/
+home-shots/
+baseline-before.json
+baseline-after.json

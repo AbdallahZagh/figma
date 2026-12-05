@@ -4,7 +4,7 @@
   "description": "",
   "main": "code.js",
   "scripts": {
-    "build": "tsc"
+    "build": "node -e \"const fs=require('fs');let s=fs.readFileSync('code.ts','utf8');s=s.replace(/const PLUGIN_BUILD_TIME = '[^']*';/,`const PLUGIN_BUILD_TIME = '${new Date().toISOString()}';`);fs.writeFileSync('code.ts',s,'utf8');\" && tsc"
   },
   "keywords": [],
   "author": "",

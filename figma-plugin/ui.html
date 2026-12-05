@@ -18,8 +18,8 @@
 </head>
 <body>
   <div class="row">
-    <h3>Local MCP Bridge</h3>
-    <button onclick="connect()">Reconnect</button>
+    <h3>Local MCP Bridge v2</h3>
+    <button onclick="manualReconnect()">Reconnect</button>
   </div>
   
   <div class="box">
@@ -44,37 +44,82 @@
     const lastErrorEl = document.getElementById('last-error');
     const errorBox = document.getElementById('error-box');
     let ws = null;
+    let reconnectTimer = null;
+    let reconnectDelay = 1500;
+    let lastHelloPayload = null;
+    const pendingToolNames = new Map();
 
     function setStatus(text, className) {
       statusEl.innerText = text;
       statusEl.className = className;
     }
 
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      setStatus(`Reconnecting in ${Math.round(reconnectDelay / 1000)}s...`, 'disconnected');
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        reconnectDelay = Math.min(reconnectDelay * 1.5, 10000);
+        connect();
+      }, reconnectDelay);
+    }
+
+    function manualReconnect() {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      reconnectDelay = 1500;
+      connect();
+    }
+
     function connect() {
       if (ws) {
-        ws.close();
+        try {
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch (_e) {}
+        ws = null;
       }
-      
+
       setStatus('Connecting...', 'disconnected');
       errorBox.style.display = 'none';
-      
+
       try {
         ws = new WebSocket('ws://localhost:3030');
       } catch (e) {
         showError('WebSocket construction failed: ' + e.message);
+        scheduleReconnect();
         return;
       }
-      
+
       ws.onopen = () => {
+        reconnectDelay = 1500;
         setStatus('Connected', 'connected');
         lastToolEl.innerText = 'Waiting for requests...';
+        if (lastHelloPayload) {
+          ws.send(JSON.stringify(lastHelloPayload));
+        } else {
+          parent.postMessage({ pluginMessage: { type: 'request_plugin_hello' } }, '*');
+        }
       };
 
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          lastToolEl.innerText = data.toolName;
-          errorBox.style.display = 'none';
+          if (data && data.type === 'ping') {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'pong', ts: data.ts }));
+            }
+            return;
+          }
+          if (data.messageId !== undefined && data.toolName) {
+            pendingToolNames.set(data.messageId, data.toolName);
+          }
+          if (data.toolName !== 'get_plugin_info') {
+            lastToolEl.innerText = data.toolName;
+          }
           parent.postMessage({ pluginMessage: { type: 'execute_mcp_tool', data } }, '*');
         } catch (e) {
           showError('Parse error: ' + e.message);
@@ -83,10 +128,11 @@
 
       ws.onclose = () => {
         setStatus('Disconnected', 'disconnected');
+        scheduleReconnect();
       };
-      
-      ws.onerror = (err) => {
-        showError('WebSocket connection error.');
+
+      ws.onerror = () => {
+        showError('WebSocket connection error. Retrying...');
       };
     }
 
@@ -97,12 +143,26 @@
 
     window.onmessage = (event) => {
       const msg = event.data.pluginMessage;
-      if (msg && msg.type === 'mcp_tool_result') {
-        if (msg.payload && msg.payload.error) {
-          showError(msg.payload.error);
+      if (!msg) return;
+      if (msg.type === 'mcp_tool_result') {
+        const msgId = msg.payload && msg.payload.messageId;
+        const toolName = msgId !== undefined ? pendingToolNames.get(msgId) : undefined;
+        if (msgId !== undefined) pendingToolNames.delete(msgId);
+
+        if (toolName !== 'get_plugin_info') {
+          if (msg.payload && msg.payload.error) {
+            showError((toolName ? '[' + toolName + '] ' : '') + msg.payload.error);
+          } else {
+            errorBox.style.display = 'none';
+          }
         }
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify(msg.payload));
+        }
+      } else if (msg.type === 'plugin_hello' || msg.type === 'plugin_state') {
+        lastHelloPayload = msg;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(msg));
         }
       }
     };
